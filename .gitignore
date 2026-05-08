@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+todos.json
+categories.json
+settings.json
+*.Identifier
