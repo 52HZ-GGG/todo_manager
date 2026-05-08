@@ -1,5 +1,6 @@
 __pycache__/
 *.pyc
+.venv/
 todos.json
 categories.json
 settings.json
