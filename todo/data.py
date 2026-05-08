@@ -1,7 +1,7 @@
 import json
 import os
 
-from .constants import TODOS_FILE, CATEGORIES_FILE, SETTINGS_FILE, DEFAULT_CATEGORIES
+from .constants import TODOS_FILE, CATEGORIES_FILE, SETTINGS_FILE, SCORE_FILE, DEFAULT_CATEGORIES, RANK_THRESHOLDS
 
 
 def load_json(path, default):
@@ -52,3 +52,24 @@ def load_settings():
 
 def save_settings(settings):
     save_json(SETTINGS_FILE, settings)
+
+
+def load_score():
+    data = load_json(SCORE_FILE, {"score": 0, "penalized_ids": []})
+    data.setdefault("score", 0)
+    data.setdefault("penalized_ids", [])
+    return data
+
+
+def save_score(data):
+    save_json(SCORE_FILE, data)
+
+
+def get_rank(score):
+    rank_key = RANK_THRESHOLDS[0][1]
+    for threshold, key in RANK_THRESHOLDS:
+        if score >= threshold:
+            rank_key = key
+        else:
+            break
+    return rank_key

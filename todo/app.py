@@ -6,7 +6,7 @@ from datetime import datetime, date
 
 from .constants import FONT_SIZE_MAP
 from .i18n import get_translator, TRANSLATIONS, get_quadrant_key
-from .data import load_todos, save_todos, load_categories, save_categories, load_settings, save_settings
+from .data import load_todos, save_todos, load_categories, save_categories, load_settings, save_settings, load_score, save_score, get_rank
 from .settings import register_section
 from .dialogs import TodoDialog, CategoryDialog, SettingsDialog
 
@@ -98,6 +98,7 @@ class TodoApp:
         self.todos = load_todos()
         self.categories = load_categories()
         self.settings = load_settings()
+        self.score_data = load_score()
         self.lang = self.settings.get("language", "en")
         self.t = get_translator(self.lang)
         self.sort_asc = True
@@ -385,6 +386,8 @@ class TodoApp:
         all_label = self.t("all")
         today = date.today().isoformat()
 
+        self._check_overdue_penalties(today)
+
         display_todos = []
         for td in self.todos:
             if filter_cat != all_label and td["category"] != filter_cat:
@@ -398,7 +401,11 @@ class TodoApp:
 
         total = len(self.todos)
         done = sum(1 for td in self.todos if td.get("completed"))
-        self.status_var.set(self.t("status_fmt").format(total=total, done=done, pending=total - done))
+        score = self.score_data["score"]
+        rank = self.t(get_rank(score))
+        status_text = self.t("status_fmt").format(total=total, done=done, pending=total - done)
+        status_text += "  |  " + self.t("points_fmt").format(score=score, rank=rank)
+        self.status_var.set(status_text)
 
     def _refresh_treeview(self, display_todos, today):
         """Refresh the flat Treeview (DDL mode)."""
@@ -501,6 +508,7 @@ class TodoApp:
             else:
                 self.todos.append(todo)
             save_todos(self.todos)
+            self._change_score(1, show_dialog=False)
             self._refresh_list()
 
     def _edit_todo(self):
@@ -562,9 +570,64 @@ class TodoApp:
             return
         todo = self._find_todo(todo_id)
         if todo:
-            todo["completed"] = not todo.get("completed", False)
+            was_done = todo.get("completed", False)
+            todo["completed"] = not was_done
             save_todos(self.todos)
+            if not was_done and todo["completed"]:
+                # Completing a task: +5 base
+                messages = [self.t("score_complete")]
+                self._change_score(5, show_dialog=False)
+                # Bonus check: completed within first half of deadline window
+                if self._is_within_half_deadline(todo):
+                    messages.append(self.t("score_bonus"))
+                    self._change_score(5, show_dialog=False)
+                messagebox.showinfo(self.t("info"), "\n".join(messages))
             self._refresh_list()
+
+    def _change_score(self, delta, show_dialog=True):
+        self.score_data["score"] += delta
+        save_score(self.score_data)
+        if show_dialog:
+            rank = self.t(get_rank(self.score_data["score"]))
+            messagebox.showinfo(self.t("info"),
+                self.t("score_notification").format(
+                    change=f"+{delta}" if delta > 0 else str(delta),
+                    total=self.score_data["score"], rank=rank))
+
+    def _is_within_half_deadline(self, todo):
+        """Check if task was completed within the first half of the deadline window."""
+        created = todo.get("created_at", "")
+        deadline = todo.get("deadline", "")
+        if not created or not deadline:
+            return False
+        try:
+            created_dt = datetime.fromisoformat(created)
+            deadline_dt = datetime.fromisoformat(deadline + "T23:59:59")
+            total_window = (deadline_dt - created_dt).total_seconds()
+            if total_window <= 0:
+                return False
+            elapsed = (datetime.now() - created_dt).total_seconds()
+            return elapsed <= total_window / 2
+        except (ValueError, TypeError):
+            return False
+
+    def _check_overdue_penalties(self, today):
+        """Penalize overdue incomplete tasks that haven't been penalized yet."""
+        penalized = self.score_data.get("penalized_ids", [])
+        changed = False
+        for td in self.todos:
+            if td.get("completed", False):
+                continue
+            if td["deadline"] >= today:
+                continue
+            if td["id"] in penalized:
+                continue
+            penalized.append(td["id"])
+            self._change_score(-5, show_dialog=True)
+            changed = True
+        if changed:
+            self.score_data["penalized_ids"] = penalized
+            save_score(self.score_data)
 
     def _toggle_sort(self):
         self.sort_asc = not self.sort_asc
@@ -593,4 +656,5 @@ class TodoApp:
 
     def _on_close(self):
         save_todos(self.todos)
+        save_score(self.score_data)
         self.root.destroy()
